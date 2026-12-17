@@ -1,0 +1,717 @@
+import java.awt.BorderLayout;
+import java.awt.Color;
+import java.awt.Desktop;
+import java.awt.Dimension;
+import java.awt.FlowLayout;
+import java.awt.Font;
+import java.awt.GridBagConstraints;
+import java.awt.GridBagLayout;
+import java.awt.GridLayout;
+import java.awt.Insets;
+import java.io.BufferedWriter;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.FileWriter;
+import java.io.IOException;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
+import java.io.Serializable;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Random;
+import java.util.Set;
+import java.util.Stack;
+
+import javax.swing.BorderFactory;
+import javax.swing.JButton;
+import javax.swing.JComboBox;
+import javax.swing.JFrame;
+import javax.swing.JLabel;
+import javax.swing.JOptionPane;
+import javax.swing.JPanel;
+import javax.swing.JScrollPane;
+import javax.swing.JTabbedPane;
+import javax.swing.JTable;
+import javax.swing.JTextArea;
+import javax.swing.JTextField;
+import javax.swing.ListSelectionModel;
+import javax.swing.SwingConstants;
+import javax.swing.SwingUtilities;
+import javax.swing.UIManager;
+import javax.swing.table.DefaultTableModel;
+
+/**
+ * PLATE 2 PURPOSE 1 - Food Rescue and Distribution Management System
+ * -----------------------------------------------------------------
+ * This application provides a desktop interface for coordinating the
+ * collection of surplus food from hotels and restaurants and its delivery
+ * to NGOs, orphanages, community kitchens and other recipient organisations.
+ *
+ * TECHNOLOGY USED
+ * 1. Java 21 for application logic and object-oriented programming.
+ * 2. Java Swing for the graphical user interface.
+ * 3. Java object serialization for saving application records locally.
+ * 4. OpenStreetMap search for opening addresses in an external browser.
+ *
+ * MAIN MODULES
+ * 1. Dashboard              - displays a summary of system records.
+ * 2. Hotels                 - registers food donors.
+ * 3. NGOs / Recipients      - stores recipient details and meal capacity.
+ * 4. Volunteers             - registers volunteers and their availability.
+ * 5. Food Donations         - records surplus food and its safe deadline.
+ * 6. Matching and Delivery  - suggests recipients and assigns deliveries.
+ * 7. Maps and Location      - searches addresses and places on a map.
+ * 8. Payments and Reports   - calculates volunteer payment and exports reports.
+ *
+ * DATA STORAGE
+ * All records are stored in a file named plate2purpose1-data.ser in the
+ * current user's home directory. The file is created automatically when
+ * the application saves its first record. Keep a backup before replacing
+ * an older version of this application.
+ *
+ * COMPILATION
+ * javac -encoding UTF-8 Plate2Purpose1.java
+ *
+ * EXECUTION
+ * java Plate2Purpose1
+ *
+ * IMPORTANT
+ * The source file name must exactly match the public class name. Therefore,
+ * save this file as Plate2Purpose1.java, not Plate2Purpose-FINAL.java.
+ */
+public class Plate2Purpose1 extends JFrame {
+    private static final String DATA_FILE = System.getProperty("user.home") + File.separator + "plate2purpose1-data.ser";
+    private AppData data;
+    private final JTabbedPane tabs = new JTabbedPane();
+    private JTable hotelTable, ngoTable, volunteerTable, donationTable, deliveryTable;
+    private DefaultTableModel hotelModel, ngoModel, volunteerModel, donationModel, deliveryModel;
+    private static final Color NAVY = new Color(28, 45, 75), TEAL = new Color(0, 130, 125), BG = new Color(245, 247, 250);
+
+    public Plate2Purpose1() {
+        super("PLATE 2 PURPOSE 1 | Food Rescue & Distribution");
+        data = Storage.load();
+
+        // Insert a starter dataset only when the application is completely empty.
+        // Existing user records are never overwritten by the demo-data loader.
+        seedDemoDataIfNeeded();
+
+        setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
+        setSize(1180, 740); setMinimumSize(new Dimension(950, 620)); setLocationRelativeTo(null);
+        buildUI(); refreshAll();
+        SwingUtilities.invokeLater(() -> info("DEMO DATA NOTICE\n\nThe preloaded hotels, recipient organisations, volunteers, donations and deliveries are sample records for testing.\nPhone numbers and detailed addresses are placeholders and must be verified/replaced before real-world use.\n\nUse the Register / Add buttons to insert your own records."));
+    }
+
+    // =====================================================================
+    //                         DATA MODEL SECTION
+    // =====================================================================
+    // The classes below represent the real-world records managed by the
+    // application. Each record has a unique ID so that deliveries can refer
+    // to hotels, recipients and volunteers without duplicating their details.
+    // =====================================================================
+    interface Identifiable extends Serializable { String getId(); }
+
+    static abstract class Person implements Identifiable {
+        private final String id;
+        private String name, phone, address, area;
+        Person(String id, String name, String phone, String address, String area) {
+            this.id=id; this.name=name; this.phone=phone; this.address=address; this.area=area;
+        }
+        public String getId(){return id;} public String getName(){return name;}
+        public String getPhone(){return phone;} public String getAddress(){return address;}
+        public String getArea(){return area;}
+    }
+    static class Hotel extends Person {
+        private final String contactPerson; private final double serviceFee;
+        Hotel(String id,String name,String phone,String address,String area,String contactPerson,double serviceFee){
+            super(id,name,phone,address,area); this.contactPerson=contactPerson; this.serviceFee=serviceFee;
+        }
+        public double getServiceFee(){return serviceFee;}
+    }
+    static class NGO extends Person {
+        private final String type, foodPreference; private final int capacity;
+        NGO(String id,String name,String phone,String address,String area,String type,String foodPreference,int capacity){
+            super(id,name,phone,address,area); this.type=type; this.foodPreference=foodPreference; this.capacity=capacity;
+        }
+        public String getType(){return type;} public String getFoodPreference(){return foodPreference;} public int getCapacity(){return capacity;}
+    }
+    static class Volunteer extends Person {
+        private final String role; private boolean available=true; private double earnings;
+        Volunteer(String id,String name,String phone,String address,String area,String role){super(id,name,phone,address,area);this.role=role;}
+        public String getRole(){return role;} public boolean isAvailable(){return available;}
+        public void setAvailable(boolean v){available=v;} public double getEarnings(){return earnings;}
+        public void addEarnings(double amount){earnings+=amount;}
+        public void setEarnings(double amount){earnings=amount;}
+    }
+    enum FoodStatus { AVAILABLE, ALLOCATED, DELIVERED, EXPIRED }
+    static class FoodDonation implements Identifiable {
+        private final String id,hotelId,foodName,category,area,preparedAt,deadline; private final int quantity; private FoodStatus status=FoodStatus.AVAILABLE;
+        FoodDonation(String id,String hotelId,String foodName,String category,int quantity,String area,String preparedAt,String deadline){
+            this.id=id;this.hotelId=hotelId;this.foodName=foodName;this.category=category;this.quantity=quantity;this.area=area;this.preparedAt=preparedAt;this.deadline=deadline;
+        }
+        public String getId(){return id;} public String getHotelId(){return hotelId;} public String getFoodName(){return foodName;}
+        public String getCategory(){return category;} public int getQuantity(){return quantity;} public String getArea(){return area;}
+        public String getPreparedAt(){return preparedAt;} public String getDeadline(){return deadline;}
+        public FoodStatus getStatus(){return status;} public void setStatus(FoodStatus s){status=s;}
+    }
+    enum DeliveryStatus { ASSIGNED, PICKED_UP, DELIVERED }
+    static class Delivery implements Identifiable {
+        private final String id,donationId,ngoId,volunteerId; private final int quantity; private DeliveryStatus status=DeliveryStatus.ASSIGNED;
+        Delivery(String id,String donationId,String ngoId,String volunteerId,int quantity){this.id=id;this.donationId=donationId;this.ngoId=ngoId;this.volunteerId=volunteerId;this.quantity=quantity;}
+        public String getId(){return id;} public String getDonationId(){return donationId;} public String getNgoId(){return ngoId;}
+        public String getVolunteerId(){return volunteerId;} public int getQuantity(){return quantity;}
+        public DeliveryStatus getStatus(){return status;} public void setStatus(DeliveryStatus s){status=s;}
+    }
+    static class AppData implements Serializable {
+        private static final long serialVersionUID=1L;
+        List<Hotel> hotels=new ArrayList<>(); List<NGO> ngos=new ArrayList<>(); List<Volunteer> volunteers=new ArrayList<>();
+        List<FoodDonation> donations=new ArrayList<>(); List<Delivery> deliveries=new ArrayList<>();
+        Set<String> usedIds=new HashSet<>(); Stack<String> activityHistory=new Stack<>();
+    }
+    static class Storage {
+        static AppData load(){
+            File f=new File(DATA_FILE); if(!f.exists())return new AppData();
+            try(ObjectInputStream in=new ObjectInputStream(new FileInputStream(f))){Object o=in.readObject();if(o instanceof AppData a)return a;}
+            catch(Exception ex){JOptionPane.showMessageDialog(null,"Existing saved data could not be loaded. A new data store will be used.\n"+ex.getMessage(),"Storage Notice",JOptionPane.WARNING_MESSAGE);}
+            return new AppData();
+        }
+        static void save(AppData d){try(ObjectOutputStream out=new ObjectOutputStream(new FileOutputStream(DATA_FILE))){out.writeObject(d);}catch(IOException ex){JOptionPane.showMessageDialog(null,"Could not save data:\n"+ex.getMessage(),"Storage Error",JOptionPane.ERROR_MESSAGE);}}
+    }
+    interface PaymentService { double calculateVolunteerPay(int deliveries); }
+    static class StandardPaymentService implements PaymentService { public double calculateVolunteerPay(int deliveries){return deliveries*150.0;} }
+    interface MatchingService { List<NGO> findMatches(FoodDonation donation,List<NGO> ngos); }
+    static class BasicMatchingService implements MatchingService {
+        public List<NGO> findMatches(FoodDonation d,List<NGO> ngos){
+            List<NGO> result=new ArrayList<>();
+            for(NGO n:ngos)if(n.getCapacity()>0&&(n.getFoodPreference().equalsIgnoreCase("Any")||n.getFoodPreference().equalsIgnoreCase(d.getCategory())))result.add(n);
+            result.sort(Comparator.comparingInt((NGO n)->(d.getArea().equalsIgnoreCase(n.getArea())?50:0)+Math.min(50,n.getCapacity())).reversed());
+            return result;
+        }
+    }
+
+    // =====================================================================
+    //                       GRAPHICAL USER INTERFACE
+    // =====================================================================
+    // Swing components are used to build the main window. Each module is
+    // placed in a separate tab so that the user can move between operations.
+    // Tables are read-only; changes are performed through the action buttons.
+    // =====================================================================
+    private void buildUI(){
+        JPanel root=new JPanel(new BorderLayout());root.setBackground(BG);
+        JPanel header=new JPanel(new BorderLayout());header.setBackground(NAVY);header.setBorder(BorderFactory.createEmptyBorder(18,24,18,24));
+        JLabel title=new JLabel("PLATE 2 PURPOSE 1");title.setForeground(Color.WHITE);title.setFont(new Font("SansSerif",Font.BOLD,25));
+        JLabel subtitle=new JLabel("FOOD RESCUE  •  SMART MATCHING  •  LAST-MILE DELIVERY");subtitle.setForeground(new Color(210,220,235));
+        JPanel titles=new JPanel(new GridLayout(2,1));titles.setOpaque(false);titles.add(title);titles.add(subtitle);header.add(titles,BorderLayout.WEST);root.add(header,BorderLayout.NORTH);
+        tabs.setFont(new Font("SansSerif",Font.BOLD,13));
+        tabs.addTab("Dashboard",dashboardPanel());tabs.addTab("Hotels",hotelPanel());tabs.addTab("NGOs / Recipients",ngoPanel());
+        tabs.addTab("Volunteers",volunteerPanel());tabs.addTab("Food Donations",donationPanel());tabs.addTab("Matching & Delivery",deliveryPanel());
+        tabs.addTab("Maps & Location",mapsPanel());tabs.addTab("Payments & Reports",reportPanel());root.add(tabs,BorderLayout.CENTER);
+        JPanel footer=new JPanel(new BorderLayout());footer.setBorder(BorderFactory.createEmptyBorder(7,15,7,15));footer.setBackground(Color.WHITE);
+        footer.add(new JLabel("Local data storage • Location search powered by OpenStreetMap"),BorderLayout.WEST);
+        JButton save=new JButton("Save Data");save.addActionListener(e->{Storage.save(data);info("All records saved.");});footer.add(save,BorderLayout.EAST);root.add(footer,BorderLayout.SOUTH);setContentPane(root);
+    }
+    private JPanel dashboardPanel(){
+        JPanel p=new JPanel(new BorderLayout(15,15));p.setBackground(BG);p.setBorder(BorderFactory.createEmptyBorder(25,25,25,25));
+        p.add(new JLabel("<html><h1>Food Rescue Dashboard</h1><p>Coordinate surplus food donations and verified recipients.</p></html>"),BorderLayout.NORTH);
+        JPanel cards=new JPanel(new GridLayout(2,3,15,15));cards.setOpaque(false);
+        String[] names={"Registered Hotels","Verified Recipients","Registered Volunteers","Food Donations","Deliveries Completed","Pending Deliveries"};
+        for(String n:names){JPanel card=new JPanel(new BorderLayout());card.setBackground(Color.WHITE);card.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(new Color(225,230,238)),BorderFactory.createEmptyBorder(18,18,18,18)));JLabel value=new JLabel("0",SwingConstants.CENTER);value.setFont(new Font("SansSerif",Font.BOLD,30));value.setForeground(TEAL);card.add(value,BorderLayout.CENTER);card.add(new JLabel(n,SwingConstants.CENTER),BorderLayout.SOUTH);card.putClientProperty("valueLabel",value);cards.add(card);}
+        p.add(cards,BorderLayout.CENTER);JButton refresh=new JButton("Refresh Dashboard");refresh.addActionListener(e->refreshAll());p.add(refresh,BorderLayout.SOUTH);return p;
+    }
+    private JPanel hotelPanel(){hotelModel=model("ID","Hotel","Phone","Area","Address","Service Fee");hotelTable=table(hotelModel);JButton add=button("Register Hotel"),map=button("Show Selected on Map"),del=button("Delete Selected");add.addActionListener(e->addHotel());map.addActionListener(e->mapSelected(hotelTable,data.hotels));del.addActionListener(e->deleteSelected(hotelTable,data.hotels,"hotel"));return tablePanel(hotelTable,add,map,del);}
+    private JPanel ngoPanel(){ngoModel=model("ID","Organization","Type","Phone","Area","Food Preference","Capacity","Address");ngoTable=table(ngoModel);JButton add=button("Register Recipient"),map=button("Show Selected on Map"),del=button("Delete Selected");add.addActionListener(e->addNGO());map.addActionListener(e->mapSelected(ngoTable,data.ngos));del.addActionListener(e->deleteSelected(ngoTable,data.ngos,"recipient"));return tablePanel(ngoTable,add,map,del);}
+    private JPanel volunteerPanel(){volunteerModel=model("ID","Volunteer","Phone","Area","Role","Availability","Earnings");volunteerTable=table(volunteerModel);JButton add=button("Register Volunteer"),map=button("Show Selected on Map"),del=button("Delete Selected");add.addActionListener(e->addVolunteer());map.addActionListener(e->mapSelected(volunteerTable,data.volunteers));del.addActionListener(e->deleteSelected(volunteerTable,data.volunteers,"volunteer"));return tablePanel(volunteerTable,add,map,del);}
+    private JPanel donationPanel(){donationModel=model("Donation ID","Hotel ID","Food","Category","Meals","Area","Deadline","Status");donationTable=table(donationModel);JButton add=button("Add Food Donation"),expire=button("Mark Selected Expired");add.addActionListener(e->addDonation());expire.addActionListener(e->changeDonationStatus());return tablePanel(donationTable,add,expire);}
+    private JPanel deliveryPanel(){deliveryModel=model("Delivery ID","Donation ID","Recipient ID","Volunteer ID","Meals","Status");deliveryTable=table(deliveryModel);JButton match=button("Find Recipient Matches"),assign=button("Allocate & Assign"),update=button("Update Delivery Status");match.addActionListener(e->showMatches());assign.addActionListener(e->allocateDelivery());update.addActionListener(e->updateDelivery());return tablePanel(deliveryTable,match,assign,update);}
+    private JPanel mapsPanel() {
+        JPanel panel = new JPanel(new BorderLayout(14, 14));
+        panel.setBackground(BG);
+        panel.setBorder(BorderFactory.createEmptyBorder(24, 26, 24, 26));
+
+        JLabel heading = new JLabel(
+                "<html><h2>Choose a Collection or Delivery Location</h2>"
+                + "<p>Select a Chennai locality, enter a full address, and open it on the map."
+                + " Your PLATE 2 PURPOSE 1 application remains open while the browser displays the OpenStreetMap website.</p></html>");
+
+        String[] chennaiAreas = {
+                "Select a Chennai locality", "Adyar", "Anna Nagar", "Ashok Nagar",
+                "Avadi", "Chromepet", "Egmore", "Guindy", "Kelambakkam",
+                "Kilpauk", "Kodambakkam", "Kolathur", "Madhavaram", "Medavakkam",
+                "Mylapore", "Nanganallur", "Perambur", "Porur", "Royapettah",
+                "Saidapet", "Sholinganallur", "Tambaram", "T Nagar", "Thoraipakkam",
+                "Triplicane", "Velachery"
+        };
+
+        JComboBox<String> areaChoice = new JComboBox<>(chennaiAreas);
+        JTextField addressField = new JTextField();
+        addressField.setFont(new Font("SansSerif", Font.PLAIN, 15));
+        addressField.setToolTipText("Example: No. 10, Main Road, Tambaram, Chennai");
+
+        JButton useArea = button("Use Selected Area");
+        JButton openMap = button("Open OpenStreetMap Website");
+        JButton searchChennai = button("Show Chennai");
+        JButton returnToApp = button("Return to PLATE 2 PURPOSE 1");
+
+        useArea.addActionListener(event -> {
+            String selectedArea = (String) areaChoice.getSelectedItem();
+            if (selectedArea != null && !selectedArea.startsWith("Select")) {
+                addressField.setText(selectedArea + ", Chennai, Tamil Nadu, India");
+            }
+        });
+
+        Runnable searchLocation = () -> {
+            String location = addressField.getText().trim();
+            if (location.isEmpty()) {
+                error("Choose a locality or enter an address first.");
+                return;
+            }
+            openMapSearch(location + ", Chennai, Tamil Nadu, India");
+        };
+
+        openMap.addActionListener(event -> searchLocation.run());
+        addressField.addActionListener(event -> searchLocation.run());
+        searchChennai.addActionListener(event -> {
+            addressField.setText("Chennai, Tamil Nadu, India");
+            searchLocation.run();
+        });
+        returnToApp.addActionListener(event -> {
+            setState(JFrame.NORMAL);
+            toFront();
+            requestFocus();
+            info("PLATE 2 PURPOSE 1 is ready. The map website is open in your web browser.\n"
+                    + "Switch to your browser to view the map, or continue using this application.");
+        });
+
+        JPanel form = new JPanel(new GridBagLayout());
+        form.setBackground(Color.WHITE);
+        form.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(new Color(225, 230, 238)),
+                BorderFactory.createEmptyBorder(22, 22, 22, 22)));
+
+        GridBagConstraints constraints = new GridBagConstraints();
+        constraints.insets = new Insets(9, 8, 9, 8);
+        constraints.fill = GridBagConstraints.HORIZONTAL;
+        constraints.weightx = 1.0;
+        constraints.gridx = 0;
+        constraints.gridy = 0;
+        form.add(new JLabel("Choose a Chennai locality:"), constraints);
+        constraints.gridy++;
+        form.add(areaChoice, constraints);
+        constraints.gridy++;
+        form.add(useArea, constraints);
+        constraints.gridy++;
+        form.add(new JLabel("Or enter a street address / landmark:"), constraints);
+        constraints.gridy++;
+        form.add(addressField, constraints);
+
+        JPanel actions = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 8));
+        actions.setOpaque(false);
+        actions.add(openMap);
+        actions.add(searchChennai);
+        actions.add(returnToApp);
+
+        JTextArea instructions = new JTextArea(
+                "LOCATION WORKFLOW\n"
+                + "1. Select a locality from the list, or type a complete address.\n"
+                + "2. Click Open Location on Map. OpenStreetMap opens in your default browser.\n"
+                + "3. To return, switch back to the PLATE 2 PURPOSE 1 window or click Return to PLATE 2 PURPOSE 1.\n\n"
+                + "Note: this opens a map search. It does not automatically read GPS or save a verified pin. "
+                + "Check the result in the browser before using it for a real food pickup or delivery.");
+        instructions.setEditable(false);
+        instructions.setLineWrap(true);
+        instructions.setWrapStyleWord(true);
+        instructions.setOpaque(false);
+        instructions.setFont(new Font("SansSerif", Font.PLAIN, 13));
+
+        JPanel center = new JPanel(new BorderLayout(8, 8));
+        center.setOpaque(false);
+        center.add(form, BorderLayout.NORTH);
+        center.add(actions, BorderLayout.CENTER);
+        center.add(instructions, BorderLayout.SOUTH);
+
+        panel.add(heading, BorderLayout.NORTH);
+        panel.add(center, BorderLayout.CENTER);
+        return panel;
+    }
+
+    private JPanel reportPanel(){
+        JPanel p=new JPanel(new BorderLayout(10,10));p.setBackground(BG);JTextArea area=new JTextArea();area.setEditable(false);area.setFont(new Font("Monospaced",Font.PLAIN,14));
+        JButton generate=button("Generate Report"),pay=button("Calculate Volunteer Payments"),export=button("Export Report to Text File");
+        generate.addActionListener(e->area.setText(buildReport()));pay.addActionListener(e -> {
+            String paymentReport = buildVolunteerPaymentReport();
+            Storage.save(data);
+            area.setText(paymentReport);
+            refreshAll();
+        });
+        export.addActionListener(e->{try{File f=new File(System.getProperty("user.home"),"Plate2Purpose1-Report.txt");try(BufferedWriter w=new BufferedWriter(new FileWriter(f))){w.write(area.getText().isBlank()?buildReport():area.getText());}info("Report exported to:\n"+f.getAbsolutePath());}catch(IOException ex){error(ex.getMessage());}});
+        JPanel buttons=new JPanel(new FlowLayout(FlowLayout.LEFT));buttons.add(generate);buttons.add(pay);buttons.add(export);p.add(buttons,BorderLayout.NORTH);p.add(new JScrollPane(area),BorderLayout.CENTER);return p;
+    }
+    private JPanel tablePanel(JTable t,JButton... buttons){JPanel p=new JPanel(new BorderLayout(8,8));p.setBackground(BG);p.setBorder(BorderFactory.createEmptyBorder(15,15,15,15));p.add(new JScrollPane(t),BorderLayout.CENTER);JPanel actions=new JPanel(new FlowLayout(FlowLayout.LEFT));actions.setOpaque(false);for(JButton b:buttons)actions.add(b);p.add(actions,BorderLayout.SOUTH);return p;}
+    private DefaultTableModel model(String... cols){return new DefaultTableModel(cols,0){public boolean isCellEditable(int r,int c){return false;}};}
+    private JTable table(DefaultTableModel m){JTable t=new JTable(m);t.setRowHeight(25);t.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);t.getTableHeader().setFont(new Font("SansSerif",Font.BOLD,12));return t;}
+    private JButton button(String text){JButton b=new JButton(text);b.setFocusPainted(false);b.setBackground(Color.WHITE);return b;}
+
+    // =====================================================================
+    //                         STARTER DEMO DATA
+    // =====================================================================
+    // The first launch creates 25 sample records in each major module:
+    // hotels, recipients, volunteers, donations and deliveries.
+    // All phone numbers and names below are DEMONSTRATION VALUES, not verified
+    // business or personal contact details. Replace them before real use.
+    // The normal Register / Add buttons remain available for additional records.
+    // =====================================================================
+    private void seedDemoDataIfNeeded() {
+        boolean applicationIsEmpty = data.hotels.isEmpty()
+                && data.ngos.isEmpty()
+                && data.volunteers.isEmpty()
+                && data.donations.isEmpty()
+                && data.deliveries.isEmpty();
+
+        if (!applicationIsEmpty) {
+            return;
+        }
+
+        String[] areas = {
+                "T Nagar", "Adyar", "Velachery", "Tambaram", "Anna Nagar",
+                "Mylapore", "Porur", "Guindy", "Chromepet", "Nanganallur",
+                "Perambur", "Egmore", "Kodambakkam", "Medavakkam", "Madhavaram",
+                "Royapettah", "Sholinganallur", "Pallavaram", "Triplicane", "Avadi",
+                "Kilpauk", "Saidapet", "Ashok Nagar", "Thoraipakkam", "Kolathur"
+        };
+
+        // 25 Chennai hotel / restaurant sample entries.
+        // Names are recognisable examples; phone numbers and street addresses
+        // are deliberately marked as demo placeholders, not verified contacts.
+        String[] hotelNames = {
+                "Saravana Bhavan - Sample Listing", "Sangeetha Veg Restaurant - Sample Listing",
+                "Murugan Idli Shop - Sample Listing", "Adyar Ananda Bhavan - Sample Listing",
+                "Ratna Cafe - Sample Listing", "Buhari Hotel - Sample Listing",
+                "Anjappar Chettinad Restaurant - Sample Listing", "Junior Kuppanna - Sample Listing",
+                "Ponnusamy Hotel - Sample Listing", "Dindigul Thalappakatti - Sample Listing",
+                "Hotel Crescent - Sample Listing", "Palmshore Restaurant - Sample Listing",
+                "The Grand Sweets and Snacks - Sample Listing", "A2B - Sample Listing",
+                "Geetham Veg Restaurant - Sample Listing", "Hotel Sri Krishna - Sample Listing",
+                "Kumarakom Restaurant - Sample Listing", "Mathsya - Sample Listing",
+                "Cream Centre - Sample Listing", "Wangs Kitchen - Sample Listing",
+                "Coal Barbecues - Sample Listing", "Barbeque Nation - Sample Listing",
+                "Nair Mess - Sample Listing", "Ammi's Biryani - Sample Listing",
+                "Kakada Ramprasad - Sample Listing"
+        };
+
+        for (int i = 0; i < hotelNames.length; i++) {
+            String id = newId("HOT");
+            String area = areas[i];
+            String phone = "DEMO-PHONE-HOT-" + String.format("%02d", i + 1);
+            String address = "Demo address - verify exact branch, " + area + ", Chennai";
+            data.hotels.add(new Hotel(id, hotelNames[i], phone, address, area,
+                    "Demo Contact " + (i + 1), 0.0));
+        }
+
+        // 25 fictional recipient organisations for testing.
+        String[] recipientNames = {
+                "Anbu Illam - Demo Recipient", "Nambikkai Children Centre - Demo Recipient",
+                "Udhavum Karangal - Demo Entry", "Chennai Community Kitchen - Demo Entry",
+                "Makkal Nala Maiyam - Demo Recipient", "New Life Shelter - Demo Recipient",
+                "Annai Home - Demo Recipient", "Little Stars Care Centre - Demo Recipient",
+                "Hope for All Foundation - Demo Recipient", "Vetri Senior Care Home - Demo Recipient",
+                "Karunai Illam - Demo Recipient", "Pasumai Community Centre - Demo Recipient",
+                "Nesam Welfare Centre - Demo Recipient", "Thunai Food Support Centre - Demo Recipient",
+                "Aarudhal Shelter - Demo Recipient", "Pudhu Vazhvu Centre - Demo Recipient",
+                "Siragugal Children Home - Demo Recipient", "Iniya Illam - Demo Recipient",
+                "Uyir Trust Sample Centre", "Nanbargal Community Kitchen - Demo Entry",
+                "Aram Welfare Home - Demo Recipient", "Anandham Senior Home - Demo Recipient",
+                "Vazhkai Foundation - Demo Recipient", "Thendral Care Centre - Demo Recipient",
+                "Oli Children Support Centre - Demo Recipient"
+        };
+        String[] recipientTypes = {
+                "NGO", "Orphanage", "Old-age home", "Community kitchen", "Shelter"
+        };
+        for (int i = 0; i < recipientNames.length; i++) {
+            String id = newId("NGO");
+            String area = areas[(i + 3) % areas.length];
+            String phone = "DEMO-PHONE-NGO-" + String.format("%02d", i + 1);
+            String address = "Demo recipient address - verify before use, " + area + ", Chennai";
+            String type = recipientTypes[i % recipientTypes.length];
+            String preference = (i % 3 == 0) ? "Vegetarian" : "Any";
+            int capacity = 100 + (i * 20);
+            data.ngos.add(new NGO(id, recipientNames[i], phone, address, area,
+                    type, preference, capacity));
+        }
+
+        // 25 fictional volunteer profiles. Replace these with consented details.
+        String[] volunteerNames = {
+                "Arun Kumar - Demo", "Priya S - Demo", "Karthik R - Demo",
+                "Divya M - Demo", "Sathish K - Demo", "Meena R - Demo",
+                "Vignesh P - Demo", "Kavitha T - Demo", "Naveen S - Demo",
+                "Aishwarya G - Demo", "Bala Murugan - Demo", "Harini V - Demo",
+                "Suresh B - Demo", "Nithya R - Demo", "Praveen M - Demo",
+                "Deepa K - Demo", "Manoj A - Demo", "Janani P - Demo",
+                "Rahul S - Demo", "Swetha N - Demo", "Gokul R - Demo",
+                "Monisha D - Demo", "Dinesh V - Demo", "Keerthana S - Demo",
+                "Surya K - Demo"
+        };
+        String[] roles = {"Food collection", "Delivery", "Coordinator"};
+        for (int i = 0; i < volunteerNames.length; i++) {
+            String id = newId("VOL");
+            String area = areas[(i + 6) % areas.length];
+            String phone = "DEMO-PHONE-VOL-" + String.format("%02d", i + 1);
+            String address = "Demo volunteer address, " + area + ", Chennai";
+            data.volunteers.add(new Volunteer(id, volunteerNames[i], phone, address, area,
+                    roles[i % roles.length]));
+        }
+
+        // 25 sample food donations, linked to the 25 sample hotels.
+        for (int i = 0; i < 25; i++) {
+            Hotel hotel = data.hotels.get(i);
+            String donationId = newId("FD");
+            String foodName = (i % 2 == 0) ? "Cooked rice and sambar" : "Variety rice meal packs";
+            String category = (i % 2 == 0) ? "Vegetarian" : "Non-vegetarian";
+            int meals = 40 + (i * 5);
+            FoodDonation donation = new FoodDonation(donationId, hotel.getId(),
+                    foodName, category, meals, hotel.getArea(),
+                    "12:00 PM (Demo)", "Today 6:00 PM (Demo)");
+            data.donations.add(donation);
+        }
+
+        // 25 sample delivery records linked to donations, recipients and volunteers.
+        // These are marked ASSIGNED so the user can test status updates in the UI.
+        for (int i = 0; i < 25; i++) {
+            FoodDonation donation = data.donations.get(i);
+            NGO recipient = data.ngos.get(i);
+            Volunteer volunteer = data.volunteers.get(i);
+            int quantity = Math.min(donation.getQuantity(), recipient.getCapacity());
+
+            Delivery delivery = new Delivery(newId("DL"), donation.getId(),
+                    recipient.getId(), volunteer.getId(), quantity);
+            data.deliveries.add(delivery);
+            donation.setStatus(FoodStatus.ALLOCATED);
+            volunteer.setAvailable(false);
+        }
+
+        data.activityHistory.push("Loaded 25 demo records in each main data module.");
+        Storage.save(data);
+    }
+
+    // =====================================================================
+    //                    REGISTRATION FORMS AND HELPERS
+    // =====================================================================
+    // These methods collect input from the user, validate basic values,
+    // generate unique IDs and add new records to the in-memory data model.
+    // After a successful operation, saved() writes the updated data to disk.
+    // =====================================================================
+    private String ask(String label) {
+        return JOptionPane.showInputDialog(this, label);
+    }
+    private String required(String label) {
+        String value = ask(label);
+
+        if (value == null) {
+            return null;
+        }
+
+        value = value.trim();
+
+        if (value.isEmpty()) {
+            error(label + " cannot be empty.");
+            return null;
+        }
+
+        return value;
+    }
+    private double number(String label, double min, double max) {
+        while (true) {
+            String input = ask(label);
+
+            if (input == null) {
+                throw new Cancelled();
+            }
+
+            try {
+                double value = Double.parseDouble(input.trim());
+
+                if (!Double.isFinite(value) || value < min || value > max) {
+                    throw new NumberFormatException();
+                }
+
+                return value;
+            } catch (NumberFormatException exception) {
+                error("Enter a number between " + min + " and " + max + ".");
+            }
+        }
+    }
+    private int integer(String label, int min, int max) {
+        return (int) number(label, min, max);
+    }
+    private String newId(String prefix) {
+        String id;
+
+        do {
+            id = prefix + String.format("%04d", new Random().nextInt(10000));
+        } while (data.usedIds.contains(id));
+
+        data.usedIds.add(id);
+        return id;
+    }
+    // Adds one new hotel. This method is available even after demo data loads.
+    private void addHotel(){try{String name=required("Hotel / Restaurant name:");if(name==null)return;String phone=required("Contact phone:");if(phone==null)return;String area=required("Area / locality:");if(area==null)return;String address=required("Full address:");if(address==null)return;String contact=required("Contact person:");if(contact==null)return;double fee=number("Service fee per successful rescue (Rs.):",0,1000000);data.hotels.add(new Hotel(newId("HOT"),name,phone,address,area,contact,fee));saved("Hotel registered.");}catch(Cancelled ignored){}}
+    // Adds one new NGO / recipient organisation without limiting the list to 25.
+    private void addNGO(){try{String name=required("NGO / orphanage / old-age home name:");if(name==null)return;String type=(String)JOptionPane.showInputDialog(this,"Recipient type:","Recipient",JOptionPane.QUESTION_MESSAGE,null,new String[]{"NGO","Orphanage","Old-age home","Community kitchen","Shelter"},"NGO");if(type==null)return;String phone=required("Contact phone:");if(phone==null)return;String area=required("Area / locality:");if(area==null)return;String address=required("Full address:");if(address==null)return;String pref=(String)JOptionPane.showInputDialog(this,"Food preference:","Food",JOptionPane.QUESTION_MESSAGE,null,new String[]{"Any","Vegetarian","Non-vegetarian"},"Any");if(pref==null)return;int cap=integer("Maximum meal capacity:",1,100000);data.ngos.add(new NGO(newId("NGO"),name,phone,address,area,type,pref,cap));saved("Recipient registered.");}catch(Cancelled ignored){}}
+    // Adds one new volunteer. New volunteers are saved to the local data file.
+    private void addVolunteer(){try{String name=required("Volunteer name:");if(name==null)return;String phone=required("Phone:");if(phone==null)return;String area=required("Home area:");if(area==null)return;String address=required("Address:");if(address==null)return;String role=(String)JOptionPane.showInputDialog(this,"Volunteer role:","Volunteer",JOptionPane.QUESTION_MESSAGE,null,new String[]{"Food collection","Delivery","Coordinator"},"Delivery");if(role==null)return;data.volunteers.add(new Volunteer(newId("VOL"),name,phone,address,area,role));saved("Volunteer registered.");}catch(Cancelled ignored){}}
+    private void addDonation(){try{if(data.hotels.isEmpty()){error("Register a hotel first.");return;}Hotel h=choose("Select donating hotel",data.hotels,Hotel::getName);if(h==null)return;String food=required("Food name / description:");if(food==null)return;String cat=(String)JOptionPane.showInputDialog(this,"Food category:","Donation",JOptionPane.QUESTION_MESSAGE,null,new String[]{"Vegetarian","Non-vegetarian"},"Vegetarian");if(cat==null)return;int qty=integer("Number of meals available:",1,100000);String prepared=required("Prepared time:");if(prepared==null)return;String deadline=required("Safe consumption deadline:");if(deadline==null)return;data.donations.add(new FoodDonation(newId("FD"),h.getId(),food,cat,qty,h.getArea(),prepared,deadline));saved("Food donation added.");}catch(Cancelled ignored){}}
+    interface NameGetter<T>{String get(T value);}
+    private <T>T choose(String title,List<T> list,NameGetter<T> getter){if(list.isEmpty()){error("No records available.");return null;}Object selected=JOptionPane.showInputDialog(this,title,title,JOptionPane.QUESTION_MESSAGE,null,list.stream().map(getter::get).toArray(),getter.get(list.get(0)));if(selected==null)return null;String s=selected.toString();for(T t:list)if(getter.get(t).equals(s))return t;return null;}
+
+    // =====================================================================
+    //                     FOOD MATCHING AND DELIVERY
+    // =====================================================================
+    // Matching considers food preference, recipient capacity and locality.
+    // A delivery is first assigned, then marked as picked up, and finally
+    // marked as delivered. The volunteer becomes available after completion.
+    // =====================================================================
+    private void showMatches(){FoodDonation d=choose("Select donation",data.donations,x->x.getId()+" | "+x.getFoodName()+" | "+x.getQuantity()+" meals | "+x.getStatus());if(d==null)return;List<NGO> matches=new BasicMatchingService().findMatches(d,data.ngos);if(matches.isEmpty()){info("No suitable recipients found. Check food preference and recipient capacity.");return;}StringBuilder b=new StringBuilder("SUGGESTED RECIPIENTS\n\n");for(NGO n:matches){int score=(d.getArea().equalsIgnoreCase(n.getArea())?50:0)+Math.min(50,n.getCapacity());b.append(n.getName()).append(" | ").append(n.getArea()).append(" | Capacity: ").append(n.getCapacity()).append(" | Match score: ").append(score).append("%\n");}info(b.toString());}
+    private void allocateDelivery(){try{FoodDonation d=choose("Select donation to allocate",data.donations,x->x.getId()+" | "+x.getFoodName()+" | "+x.getQuantity()+" | "+x.getStatus());if(d==null)return;if(d.getStatus()!=FoodStatus.AVAILABLE){error("This donation is not available.");return;}List<NGO> matches=new BasicMatchingService().findMatches(d,data.ngos);if(matches.isEmpty()){error("No compatible recipient found.");return;}NGO ngo=choose("Choose recipient",matches,n->n.getName()+" | "+n.getArea()+" | Capacity "+n.getCapacity());if(ngo==null)return;int qty=integer("Meals to allocate (max "+Math.min(d.getQuantity(),ngo.getCapacity())+"):",1,Math.min(d.getQuantity(),ngo.getCapacity()));List<Volunteer> available=data.volunteers.stream().filter(Volunteer::isAvailable).toList();Volunteer v=choose("Assign available volunteer",available,x->x.getName()+" | "+x.getRole()+" | "+x.getArea());if(v==null)return;Delivery delivery=new Delivery(newId("DL"),d.getId(),ngo.getId(),v.getId(),qty);data.deliveries.add(delivery);d.setStatus(FoodStatus.ALLOCATED);v.setAvailable(false);data.activityHistory.push("Created delivery "+delivery.getId()+" for "+qty+" meals.");saved("Delivery assigned. Update its status in the delivery table.");}catch(Cancelled ignored){}}
+    private void updateDelivery(){Delivery d=choose("Select delivery",data.deliveries,x->x.getId()+" | "+x.getDonationId()+" | "+x.getStatus());if(d==null)return;if(d.getStatus()==DeliveryStatus.ASSIGNED)d.setStatus(DeliveryStatus.PICKED_UP);else if(d.getStatus()==DeliveryStatus.PICKED_UP){d.setStatus(DeliveryStatus.DELIVERED);Volunteer v=findVolunteer(d.getVolunteerId());if(v!=null)v.setAvailable(true);FoodDonation fd=findDonation(d.getDonationId());if(fd!=null)fd.setStatus(FoodStatus.DELIVERED);}else{info("This delivery is already completed.");return;}data.activityHistory.push("Delivery "+d.getId()+" status: "+d.getStatus());saved("Delivery status updated to "+d.getStatus()+".");}
+    private void changeDonationStatus(){FoodDonation d=choose("Select donation",data.donations,x->x.getId()+" | "+x.getFoodName());if(d!=null){d.setStatus(FoodStatus.EXPIRED);saved("Donation marked expired.");}}
+
+    // =====================================================================
+    //                           MAPS AND LOCATION
+    // =====================================================================
+    // Location searches are sent to OpenStreetMap using a URL-encoded query.
+    // The application opens the result in the computer's default browser.
+    // This feature requires an internet connection and a supported browser.
+    // =====================================================================
+    private void mapSelected(JTable table, List<? extends Person> people) {
+        int selectedRow = table.getSelectedRow();
+
+        if (selectedRow < 0) {
+            info("Select a row first.");
+            return;
+        }
+
+        String selectedId = table.getValueAt(selectedRow, 0).toString();
+
+        for (Person person : people) {
+            if (person.getId().equals(selectedId)) {
+                String location = person.getName() + ", "
+                        + person.getAddress() + ", "
+                        + person.getArea() + ", Chennai, Tamil Nadu, India";
+
+                openMapSearch(location);
+                return;
+            }
+        }
+    }
+    private void openMapSearch(String query) {
+        try {
+            String encodedQuery = URLEncoder.encode(query, StandardCharsets.UTF_8);
+            URI mapAddress = URI.create(
+                    "https://www.openstreetmap.org/search?query=" + encodedQuery
+            );
+
+            if (!Desktop.isDesktopSupported()
+                    || !Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {
+                throw new IOException("Browser opening is not supported on this computer.");
+            }
+
+            // OpenStreetMap is opened in the default browser.
+            // This Swing application remains available in the background.
+            Desktop.getDesktop().browse(mapAddress);
+
+        } catch (Exception exception) {
+            error("Could not open map: " + exception.getMessage());
+        }
+    }
+
+    // =====================================================================
+    //                       REPORTS AND TABLE REFRESH
+    // =====================================================================
+    // Report methods collect current system statistics. Refresh methods
+    // rebuild the visible table rows after registration, deletion or updates.
+    // The dashboard cards are also refreshed so that counts remain current.
+    // =====================================================================
+    /**
+     * Counts the number of completed deliveries assigned to one volunteer.
+     * Only deliveries whose status is DELIVERED are included in the count.
+     *
+     * @param volunteerId unique ID of the volunteer
+     * @return number of completed deliveries
+     */
+    private int countCompletedDeliveries(String volunteerId) {
+        int completed = 0;
+
+        for (Delivery delivery : data.deliveries) {
+            boolean belongsToVolunteer = delivery.getVolunteerId().equals(volunteerId);
+            boolean isDelivered = delivery.getStatus() == DeliveryStatus.DELIVERED;
+
+            if (belongsToVolunteer && isDelivered) {
+                completed++;
+            }
+        }
+
+        return completed;
+    }
+
+    /**
+     * Calculates and displays the payment summary for all volunteers.
+     * The amount is based on the completed delivery count and the configured
+     * standard rate. setEarnings() replaces the previous calculated amount,
+     * preventing repeated button clicks from adding the same payment again.
+     *
+     * @return formatted payment summary text
+     */
+    private String buildVolunteerPaymentReport() {
+        PaymentService paymentService = new StandardPaymentService();
+        StringBuilder report = new StringBuilder();
+
+        report.append("VOLUNTEER PAYMENT SUMMARY\n");
+        report.append("==============================================\n\n");
+
+        for (Volunteer volunteer : data.volunteers) {
+            int completedCount = countCompletedDeliveries(volunteer.getId());
+            double payment = paymentService.calculateVolunteerPay(completedCount);
+
+            volunteer.setEarnings(payment);
+
+            report.append("Volunteer ID: ").append(volunteer.getId()).append('\n');
+            report.append("Name: ").append(volunteer.getName()).append('\n');
+            report.append("Completed deliveries: ").append(completedCount).append('\n');
+            report.append("Payment: Rs. ").append(String.format("%.2f", payment)).append('\n');
+            report.append("----------------------------------------------\n");
+        }
+
+        return report.toString();
+    }
+
+    private String buildReport(){int delivered=0,pending=0,meals=0;for(Delivery d:data.deliveries){if(d.getStatus()==DeliveryStatus.DELIVERED){delivered++;meals+=d.getQuantity();}else pending++;}StringBuilder b=new StringBuilder();b.append("====================================================\n             PLATE 2 PURPOSE 1 REPORT\n====================================================\n").append("Generated: ").append(LocalDateTime.now().format(DateTimeFormatter.ofPattern("dd-MM-yyyy HH:mm"))).append("\n\n").append("Hotels registered       : ").append(data.hotels.size()).append('\n').append("Recipients registered   : ").append(data.ngos.size()).append('\n').append("Volunteers registered   : ").append(data.volunteers.size()).append('\n').append("Food donations          : ").append(data.donations.size()).append('\n').append("Deliveries completed    : ").append(delivered).append('\n').append("Pending deliveries      : ").append(pending).append('\n').append("Meals delivered         : ").append(meals).append("\n\nDONATION DETAILS\n");for(FoodDonation d:data.donations)b.append(d.getId()).append(" | ").append(d.getFoodName()).append(" | ").append(d.getQuantity()).append(" meals | ").append(d.getStatus()).append('\n');b.append("\nDELIVERY DETAILS\n");for(Delivery d:data.deliveries)b.append(d.getId()).append(" | ").append(d.getQuantity()).append(" meals | ").append(d.getStatus()).append('\n');b.append("\nRECENT ACTIVITY\n");for(int i=data.activityHistory.size()-1;i>=0&&i>=data.activityHistory.size()-10;i--)b.append("- ").append(data.activityHistory.get(i)).append('\n');return b.toString();}
+    private void refreshAll(){if(hotelModel!=null){hotelModel.setRowCount(0);for(Hotel h:data.hotels)hotelModel.addRow(new Object[]{h.getId(),h.getName(),h.getPhone(),h.getArea(),h.getAddress(),h.getServiceFee()});}if(ngoModel!=null){ngoModel.setRowCount(0);for(NGO n:data.ngos)ngoModel.addRow(new Object[]{n.getId(),n.getName(),n.getType(),n.getPhone(),n.getArea(),n.getFoodPreference(),n.getCapacity(),n.getAddress()});}if(volunteerModel!=null){volunteerModel.setRowCount(0);for(Volunteer v:data.volunteers)volunteerModel.addRow(new Object[]{v.getId(),v.getName(),v.getPhone(),v.getArea(),v.getRole(),v.isAvailable()?"Available":"Assigned",String.format("%.2f",v.getEarnings())});}if(donationModel!=null){donationModel.setRowCount(0);for(FoodDonation d:data.donations)donationModel.addRow(new Object[]{d.getId(),d.getHotelId(),d.getFoodName(),d.getCategory(),d.getQuantity(),d.getArea(),d.getDeadline(),d.getStatus()});}if(deliveryModel!=null){deliveryModel.setRowCount(0);for(Delivery d:data.deliveries)deliveryModel.addRow(new Object[]{d.getId(),d.getDonationId(),d.getNgoId(),d.getVolunteerId(),d.getQuantity(),d.getStatus()});}updateDashboardCards();}
+    private void updateDashboardCards(){if(tabs.getTabCount()==0)return;JPanel p=(JPanel)tabs.getComponentAt(0);JPanel cards=(JPanel)((BorderLayout)p.getLayout()).getLayoutComponent(BorderLayout.CENTER);int delivered=0,pending=0;for(Delivery d:data.deliveries){if(d.getStatus()==DeliveryStatus.DELIVERED)delivered++;else pending++;}int[] values={data.hotels.size(),data.ngos.size(),data.volunteers.size(),data.donations.size(),delivered,pending};for(int i=0;i<cards.getComponentCount();i++){JPanel card=(JPanel)cards.getComponent(i);((JLabel)card.getClientProperty("valueLabel")).setText(String.valueOf(values[i]));}}
+    private void deleteSelected(JTable table,List<?> list,String label){int row=table.getSelectedRow();if(row<0){info("Select a "+label+" first.");return;}String id=table.getValueAt(row,0).toString();int confirm=JOptionPane.showConfirmDialog(this,"Delete selected "+label+"?","Confirm",JOptionPane.YES_NO_OPTION);if(confirm!=JOptionPane.YES_OPTION)return;list.removeIf(x->((Identifiable)x).getId().equals(id));saved("Record deleted.");}
+    private Volunteer findVolunteer(String id){return data.volunteers.stream().filter(x->x.getId().equals(id)).findFirst().orElse(null);}
+    private FoodDonation findDonation(String id){return data.donations.stream().filter(x->x.getId().equals(id)).findFirst().orElse(null);}
+    private void saved(String msg){Storage.save(data);refreshAll();info(msg);}
+    private void info(String msg){JOptionPane.showMessageDialog(this,msg,"PLATE 2 PURPOSE 1",JOptionPane.INFORMATION_MESSAGE);}
+    private void error(String msg){JOptionPane.showMessageDialog(this,msg,"Input Error",JOptionPane.ERROR_MESSAGE);}
+    static class Cancelled extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+    }
+    public static void main(String[] args) {
+        SwingUtilities.invokeLater(() -> {
+            try {
+                UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
+            } catch (Exception ignored) {
+                // The default Swing look and feel will be used if unavailable.
+            }
+
+            Plate2Purpose1 application = new Plate2Purpose1();
+            application.setVisible(true);
+        });
+    }
+}
